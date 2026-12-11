@@ -1,0 +1,27 @@
+# Sample configuration. Secrets stay in the environment:
+#   OPENAI_ADMIN_KEY, OPENAI_ORG_ID, XAI_MANAGEMENT_KEY, XAI_TEAM_ID
+# Precedence is command-line flags, then environment variables, then this file.
+
+cache_dir: .aoi-cache
+http_timeout: 30
+metadata: examples/projects.yaml
+
+spike_ratio: 2.0
+spike_min_usd: 1.0
+spike_window_days: 7
+pending_invite_days: 7
+unused_key_days: 90
+
+budgets:
+  combined_usd: 500
+  openai_usd: 400
+  xai_usd: 150
+
+# webhook_url: https://example.com/hooks/ai-org-insights
+
+openai:
+  org_id: org-demo0001
+
+xai:
+  team_id: team-demo0001
+  team_name: Demo research team
