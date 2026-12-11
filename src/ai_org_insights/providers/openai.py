@@ -1,18 +1,23 @@
 """OpenAI organization admin API.
 
-Docs used by this client:
+Checked against the Administration reference at developers.openai.com
+(the platform.openai.com API reference now redirects to that overview):
+
 - GET /v1/organization/costs
 - GET /v1/organization/usage/completions
 - GET /v1/organization/users
-- GET /v1/organization/projects and /users
+- GET /v1/organization/projects
+- GET /v1/organization/projects/{id}/users
+- GET /v1/organization/projects/{id}/service_accounts
 - GET /v1/organization/projects/{id}/api_keys
 - GET /v1/organization/admin_api_keys
 - GET /v1/organization/audit_logs
 - GET/POST /v1/organization/invites
 
-Costs officially group by project_id and line_item. This client also tries
-user_id and, on HTTP 400, retries without it. Per-user activity otherwise
-comes from the completions usage endpoint.
+Costs group by project_id, line_item, user_id, and api_key_id. Combining
+user_id with project_id can still return HTTP 400, so the client drops
+api_key_id and then user_id and retries. Completions ``input_tokens`` include
+cached and cache-write tokens; this client stores the uncached portion.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
-from ai_org_insights.errors import UnsupportedCapability
+from ai_org_insights.errors import ProviderHttpError, UnsupportedCapability
 from ai_org_insights.http import HttpClient
 from ai_org_insights.models import (
     ApiKey,
@@ -46,6 +51,7 @@ CAPABILITIES = {
     "project_members",
     "api_keys",
     "api_key_last_used",
+    "api_key_expiry",
     "audit",
     "invites",
 }
@@ -76,17 +82,26 @@ class OpenAIProvider:
         return capability in CAPABILITIES
 
     def list_costs(self, start: datetime, end: datetime) -> list[CostRecord]:
-        group_by = ["project_id", "line_item", "user_id"]
-        try:
-            pages = self._cost_pages(start, end, group_by)
-        except Exception as exc:
-            status = getattr(exc, "status_code", None)
-            message = str(exc).lower()
-            if status == 400 or ("group_by" in message and "user_id" in message):
-                self._note("costs: group_by=user_id was rejected; retried with project_id and line_item")
-                pages = self._cost_pages(start, end, ["project_id", "line_item"])
-            else:
-                raise
+        # user_id combined with project_id, and api_key_id, are valid group_by
+        # values but some orgs and ranges reject the combination with HTTP 400.
+        groupings = [
+            ["project_id", "line_item", "user_id", "api_key_id"],
+            ["project_id", "line_item", "user_id"],
+            ["project_id", "line_item"],
+        ]
+        pages: list[dict[str, Any]] | None = None
+        for index, group_by in enumerate(groupings):
+            try:
+                pages = self._cost_pages(start, end, group_by)
+                break
+            except ProviderHttpError as exc:
+                if exc.status_code != 400 or index == len(groupings) - 1:
+                    raise
+                self._note(
+                    "costs: group_by=" + ",".join(group_by) + " was rejected; retrying with fewer fields"
+                )
+        if pages is None:
+            return []
         records: list[CostRecord] = []
         for bucket in pages:
             bucket_start = parse_datetime(bucket.get("start_time"))
@@ -109,6 +124,7 @@ class OpenAIProvider:
                         project_id=_opt(result.get("project_id")),
                         user_id=_opt(result.get("user_id")),
                         line_item=_opt(result.get("line_item")),
+                        api_key_id=_opt(result.get("api_key_id")),
                     )
                 )
         return records
@@ -123,6 +139,7 @@ class OpenAIProvider:
             for result in bucket.get("results") or []:
                 if not isinstance(result, dict):
                     continue
+                cached = float_or_zero(result.get("input_cached_tokens"))
                 record = UsageRecord(
                     provider=self.name,
                     account_id=self.account_id,
@@ -131,12 +148,12 @@ class OpenAIProvider:
                     user_id=_opt(result.get("user_id")),
                     api_key_id=_opt(result.get("api_key_id")),
                     model=_opt(result.get("model")),
-                    input_units=float_or_zero(result.get("input_tokens")),
-                    cached_input_units=float_or_zero(result.get("input_cached_tokens")),
+                    input_units=_uncached_input_tokens(result),
+                    cached_input_units=cached,
                     output_units=float_or_zero(result.get("output_tokens")),
                     requests=float_or_zero(result.get("num_model_requests")),
                 )
-                if record.input_units or record.output_units or record.requests:
+                if record.input_units or record.cached_input_units or record.output_units or record.requests:
                     records.append(record)
         return records
 
@@ -145,7 +162,11 @@ class OpenAIProvider:
 
     def list_projects(self) -> list[Project]:
         projects: list[Project] = []
-        for item in self._cursor("v1/organization/projects"):
+        # Archived projects are omitted unless include_archived is set.
+        for item in self._cursor(
+            "v1/organization/projects",
+            [("include_archived", "true")],
+        ):
             archived = parse_datetime(item.get("archived_at"))
             status = _opt(item.get("status"))
             if archived is not None and not status:
@@ -163,8 +184,30 @@ class OpenAIProvider:
         return projects
 
     def list_project_members(self, project_id: str) -> list[Member]:
-        path = f"v1/organization/projects/{quote(project_id, safe='')}/users"
-        return [self._member(item, project_id=project_id) for item in self._cursor(path)]
+        quoted = quote(project_id, safe="")
+        members = [
+            self._member(item, project_id=project_id)
+            for item in self._cursor(f"v1/organization/projects/{quoted}/users")
+        ]
+        try:
+            accounts = self._cursor(f"v1/organization/projects/{quoted}/service_accounts")
+        except ProviderHttpError as exc:
+            if exc.status_code in {401, 403, 404}:
+                self._note(f"project members: service accounts skipped for {project_id} ({exc.status_code})")
+                return members
+            raise
+        for item in accounts:
+            members.append(
+                Member(
+                    provider=self.name,
+                    account_id=self.account_id,
+                    id=str(item.get("id")),
+                    name=_opt(item.get("name")),
+                    role=_opt(item.get("role")),
+                    project_id=project_id,
+                )
+            )
+        return members
 
     def list_api_keys(self) -> list[ApiKey]:
         keys: list[ApiKey] = []
@@ -209,6 +252,10 @@ class OpenAIProvider:
             params.append(("actor_emails[]", actor))
         if project_id:
             params.append(("project_ids[]", project_id))
+        if since:
+            params.append(("effective_at[gte]", str(int(since.timestamp()))))
+        if until:
+            params.append(("effective_at[lt]", str(int(until.timestamp()))))
         events: list[AuditEvent] = []
         after: str | None = None
         pages = 0
@@ -258,6 +305,10 @@ class OpenAIProvider:
         role: str,
         projects: list[dict[str, str]] | None = None,
     ) -> Invite:
+        if role == "owner":
+            self._note(
+                "invites: an admin API key cannot create an invite with role=owner; the request is still sent"
+            )
         body: dict[str, Any] = {"email": email, "role": role}
         if projects:
             body["projects"] = projects
@@ -322,12 +373,16 @@ class OpenAIProvider:
             seen.add(page)
         return collected
 
-    def _cursor(self, path: str) -> list[dict[str, Any]]:
+    def _cursor(
+        self,
+        path: str,
+        extra: list[tuple[str, str]] | None = None,
+    ) -> list[dict[str, Any]]:
         collected: list[dict[str, Any]] = []
         after: str | None = None
         seen: set[str] = set()
         while True:
-            params = [("limit", "100")]
+            params = [("limit", "100"), *(extra or [])]
             if after:
                 params.append(("after", after))
             payload = self._get(path, params)
@@ -406,17 +461,19 @@ class OpenAIProvider:
             owner_email=owner_email,
             created_at=parse_datetime(item.get("created_at")),
             last_used_at=parse_datetime(item.get("last_used_at")),
-            disabled=as_bool(item.get("disabled")),
+            expires_at=parse_datetime(item.get("expires_at")),
+            disabled=_key_disabled(item),
             scope=scope,
         )
 
     def _audit(self, item: dict[str, Any]) -> AuditEvent:
         action = _opt(item.get("type"))
         actor = item.get("actor") if isinstance(item.get("actor"), dict) else {}
-        project_id = None
+        scoped = item.get("project") if isinstance(item.get("project"), dict) else {}
+        project_id = _opt(scoped.get("id"))
         payload = item.get(action) if action and isinstance(item.get(action), dict) else None
-        if isinstance(payload, dict):
-            project_id = _opt(payload.get("project_id") or payload.get("id"))
+        if project_id is None and isinstance(payload, dict):
+            project_id = _opt(payload.get("project_id"))
         description = action
         if isinstance(payload, dict) and payload.get("name"):
             description = f"{action} {payload.get('name')}"
@@ -445,7 +502,7 @@ class OpenAIProvider:
             email=str(item.get("email") or ""),
             role=str(item.get("role") or ""),
             status=str(item.get("status") or ""),
-            invited_at=parse_datetime(item.get("invited_at") or item.get("created_at")),
+            invited_at=parse_datetime(item.get("created_at") or item.get("invited_at")),
             expires_at=parse_datetime(item.get("expires_at")),
             project_ids=project_ids,
         )
@@ -453,6 +510,30 @@ class OpenAIProvider:
     def _note(self, message: str) -> None:
         if message not in self.notices:
             self.notices.append(message)
+
+
+def _uncached_input_tokens(result: dict[str, Any]) -> float:
+    """Completions ``input_tokens`` include cached and cache-write tokens."""
+    if result.get("input_uncached_tokens") is not None:
+        return float_or_zero(result.get("input_uncached_tokens"))
+    inclusive = float_or_zero(result.get("input_tokens"))
+    cached = float_or_zero(result.get("input_cached_tokens"))
+    cache_write = float_or_zero(result.get("input_cache_write_tokens"))
+    return max(0.0, inclusive - cached - cache_write)
+
+
+def _key_disabled(item: dict[str, Any]) -> bool:
+    """Inactive covers expired, disabled, and revoked keys.
+
+    Expiry is left on ``expires_at`` so the inventory can say "expired"
+    instead of "disabled". A revoked key has ``deleted_at``.
+    """
+    if as_bool(item.get("disabled")) or parse_datetime(item.get("deleted_at")) is not None:
+        return True
+    status = str(item.get("status") or "").strip().lower()
+    if status == "inactive" and parse_datetime(item.get("expires_at")) is None:
+        return True
+    return False
 
 
 def _opt(value: Any) -> str | None:

@@ -193,12 +193,12 @@ If `AOI_WEBHOOK_URL` or `--webhook-url` is set, an alert posts JSON `{"source":"
 | --- | --- | --- |
 | Cost by day | Yes, USD | Yes, `usd` on `POST /v1/billing/teams/{team_id}/usage` |
 | Cost by project | Yes (`project_id`) | No. The team is the only project |
-| Cost by user | Best effort. `group_by=user_id` is retried without that field on HTTP 400 | No user dimension |
-| Cost by line item / model | `line_item` | `description` (product plus model) |
-| Cost by API key | Not on the costs API | `api_id`, with a fallback to `api_key_id` if the server rejects `api_id` |
-| Usage | Completions: input, cached, output, requests, by user, project, key, model | `units` by `unit_type` and `description`; `transactions` for requests |
-| Members, projects, invites | Yes | No |
-| API keys | Project keys, plus org admin keys. `last_used_at`. No expiry or ACL list | List, ACLs, expiry, qps/qpm/tpm, disabled. No last-used timestamp |
+| Cost by user | `group_by=user_id` is documented. Combining it with `project_id` can still return HTTP 400, and this client retries without it | No user dimension |
+| Cost by line item / model | `line_item` (a `model` field may also be present) | `description` (product plus model) |
+| Cost by API key | `group_by=api_key_id`, dropped on HTTP 400 | `api_id`, with a fallback to `api_key_id` if the server rejects `api_id` |
+| Usage | Completions: uncached input, cached input, output, requests, by user, project, key, model. `input_tokens` in the API includes cached tokens | `units` by `unit_type` and `description`; `transactions` for requests |
+| Members, projects, invites | Users, projects (including archived), project users, and project service accounts. Invites use `created_at`. An admin key cannot create an `owner` invite | No |
+| API keys | Project keys and org admin keys. `last_used_at`, `expires_at`, and `status` (`active` or `inactive`) | List, ACLs, expiry, qps/qpm/tpm, disabled. No last-used timestamp |
 | Unused keys | `last_used_at` older than `--unused-days` (default 90), ignoring new and disabled keys | Inferred when the key is old and absent from recent usage |
 | Over-broad keys | Organization admin keys | ACL `api-key:model:*`, `api-key:endpoint:*`, or any `:*` |
 | Audit log | `GET /v1/organization/audit_logs` | `GET /audit/teams/{teamId}/events` |
@@ -206,6 +206,8 @@ If `AOI_WEBHOOK_URL` or `--webhook-url` is set, an alert posts JSON `{"source":"
 | Spend limit | Not on this API | Postpaid soft limit, USD cents |
 
 Amounts are summed as USD floats for reporting. They are not a billing-grade reconciliation.
+
+The OpenAI rows were checked against the current Administration reference. `platform.openai.com/docs/api-reference` now opens the API overview; the endpoint schemas are at [developers.openai.com](https://developers.openai.com/api/reference/resources/admin/). Authentication is `Authorization: Bearer` with an admin key. `OpenAI-Organization` selects the organization when a credential can see more than one. These routes publish no separate quota; HTTP 429 uses the platform rate-limit headers, and the client retries those.
 
 ### xAI details that are easy to get wrong
 

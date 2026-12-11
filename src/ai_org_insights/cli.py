@@ -228,7 +228,7 @@ def cmd_doctor(settings: Settings, args: argparse.Namespace) -> int:
         names = ", ".join(sorted(provider.capabilities()))
         print(f"capabilities {provider.name}: {names}")
     print("gaps:")
-    print("  openai: no prepaid balance; per-user cost is best-effort and often absent")
+    print("  openai: no prepaid balance; grouping cost by user_id can return HTTP 400")
     print("  xai: team is the billing unit; no member, project, or invite directory;")
     print("       no per-user cost; API keys have expiry and ACLs but no last-used time")
     return 0
