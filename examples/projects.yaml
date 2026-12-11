@@ -1,0 +1,18 @@
+# Optional project metadata. Replaces per-tenant spreadsheets.
+# CSV with the same columns also works (provider,project_id,name,owner,budget_usd).
+
+projects:
+  - provider: openai
+    project_id: proj-demo-atlas
+    name: Atlas research
+    owner: ada@example.com
+    budget_usd: 200
+  - provider: openai
+    project_id: proj-demo-beacon
+    name: Beacon experiments
+    owner: ada@example.com
+    budget_usd: 80
+  - provider: xai
+    project_id: team-demo0001
+    name: Demo research team
+    owner: ada@example.com
