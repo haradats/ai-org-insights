@@ -107,6 +107,38 @@ def test_costs_retry_without_user_grouping():
     assert any("user_id" in note for note in provider.notices)
 
 
+def test_line_item_costs_omit_project_grouping():
+    def handler(call):
+        grouped = [value for key, value in call["params"] if key == "group_by"]
+        assert grouped == ["line_item"]
+        return _page(
+            [
+                {
+                    "start_time": 1761955200,
+                    "results": [
+                        {"amount": {"value": 9.0, "currency": "usd"}, "line_item": "batch api, storage"},
+                        {
+                            "amount": {"value": 1.5, "currency": "usd"},
+                            "line_item": "gpt-4.1",
+                            "project_id": "proj-demo-atlas",
+                        },
+                    ],
+                }
+            ]
+        )
+
+    provider = OpenAIProvider(
+        org_id="org-demo0001",
+        api_key="sk-demo-test",
+        base_url="https://openai.test",
+        http=FakeHttp(handler),
+    )
+    records = provider.list_line_item_costs(START, END)
+    assert [record.amount_usd for record in records] == [9.0, 1.5]
+    assert records[0].project_id is None
+    assert records[0].line_item == "batch api, storage"
+
+
 def test_usage_members_projects_keys_and_audit():
     routes = []
 

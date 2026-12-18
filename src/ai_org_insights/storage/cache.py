@@ -80,6 +80,24 @@ class DatasetStore:
             decode=CostRecord.from_dict,
         )
 
+    def line_item_costs(
+        self,
+        provider,
+        start: datetime,
+        end: datetime,
+        *,
+        refresh: bool = False,
+    ) -> list[CostRecord]:
+        return self._range(
+            provider,
+            start,
+            end,
+            kind="costs-by-line-item",
+            refresh=refresh,
+            fetch=provider.list_line_item_costs,
+            decode=CostRecord.from_dict,
+        )
+
     def usage(self, provider, start: datetime, end: datetime, *, refresh: bool = False) -> list[UsageRecord]:
         return self._range(
             provider,

@@ -75,7 +75,10 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", help="show resolved configuration")
     _add_shared(doctor, "_cmd")
 
-    costs = commands.add_parser("costs", help="monthly cost breakdown, including a combined total")
+    costs = commands.add_parser(
+        "costs",
+        help="monthly costs by project and by line item, with the gap between those totals",
+    )
     _add_shared(costs, "_cmd")
     costs.add_argument("--month", help="YYYY-MM (default: current month)")
     costs.add_argument("--top", type=int, default=10)
@@ -228,7 +231,8 @@ def cmd_doctor(settings: Settings, args: argparse.Namespace) -> int:
         names = ", ".join(sorted(provider.capabilities()))
         print(f"capabilities {provider.name}: {names}")
     print("gaps:")
-    print("  openai: no prepaid balance; grouping cost by user_id can return HTTP 400")
+    print("  openai: no prepaid balance; grouping cost by user_id can return HTTP 400;")
+    print("          project totals omit charges with no project; `aoi costs` shows that gap")
     print("  xai: team is the billing unit; no member, project, or invite directory;")
     print("       no per-user cost; API keys have expiry and ACLs but no last-used time")
     return 0
@@ -244,7 +248,9 @@ def cmd_costs(settings: Settings, args: argparse.Namespace) -> int:
     reports = []
     records = []
     for provider in providers:
-        fetched = store.costs(provider, start, end, refresh=_flag(args, "refresh"))
+        refresh = _flag(args, "refresh")
+        fetched = store.costs(provider, start, end, refresh=refresh)
+        line_items = store.line_item_costs(provider, start, end, refresh=refresh)
         records.extend(fetched)
         names = {project.id: project.name for project in _safe_projects(provider)}
         labels = _user_labels(provider)
@@ -259,6 +265,7 @@ def cmd_costs(settings: Settings, args: argparse.Namespace) -> int:
                 user_labels=labels,
                 top_n=args.top,
                 per_user_supported=False,
+                line_item_records=line_items,
             )
         )
     _print_notices(providers)

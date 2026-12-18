@@ -91,25 +91,19 @@ class XAIProvider:
             group_by=["description", "api_key_id"],
             fallback_group_by=["description", "api_id"],
         )
-        records: list[CostRecord] = []
-        for group, point_time, value in series:
-            if value == 0:
-                continue
-            description = group.get("description")
-            api_key_id = group.get("api_id") or group.get("api_key_id")
-            records.append(
-                CostRecord(
-                    provider=self.name,
-                    account_id=self.account_id,
-                    bucket_start=point_time,
-                    amount_usd=value,
-                    currency="usd",
-                    project_id=self.account_id,
-                    line_item=description,
-                    api_key_id=api_key_id,
-                )
-            )
-        return records
+        return self._cost_records(series)
+
+    def list_line_item_costs(self, start: datetime, end: datetime) -> list[CostRecord]:
+        # description alone is the line-item total. A team that rejects that
+        # grouping is retried with a key field, and the two totals then match.
+        series = self._analytics(
+            start,
+            end,
+            value_name="usd",
+            group_by=["description"],
+            fallback_group_by=["description", "api_key_id"],
+        )
+        return self._cost_records(series)
 
     def list_usage(self, start: datetime, end: datetime) -> list[UsageRecord]:
         unit_series = self._analytics(
@@ -306,6 +300,30 @@ class XAIProvider:
             soft_limit_usd=soft_limit,
             effective_limit_usd=effective_limit,
         )
+
+    def _cost_records(
+        self,
+        series: list[tuple[dict[str, str | None], datetime, float]],
+    ) -> list[CostRecord]:
+        records: list[CostRecord] = []
+        for group, point_time, value in series:
+            if value == 0:
+                continue
+            description = group.get("description")
+            api_key_id = group.get("api_id") or group.get("api_key_id")
+            records.append(
+                CostRecord(
+                    provider=self.name,
+                    account_id=self.account_id,
+                    bucket_start=point_time,
+                    amount_usd=value,
+                    currency="usd",
+                    project_id=self.account_id,
+                    line_item=description,
+                    api_key_id=api_key_id,
+                )
+            )
+        return records
 
     def _spending_limits(self) -> tuple[float | None, float | None]:
         path = f"v1/billing/teams/{quote(self.account_id, safe='')}/postpaid/spending-limits"

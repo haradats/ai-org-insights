@@ -15,8 +15,13 @@ def test_demo_costs_trend_usage_and_keys(monkeypatch, capsys, tmp_path):
     cache = str(tmp_path / "cache")
     assert _run(["--demo", "--cache-dir", cache, "costs", "--month", "2026-12"], monkeypatch) == 0
     costs = capsys.readouterr().out
-    assert "total 360.00 USD" in costs
-    assert "total 40.00 USD" in costs
+    assert "project total 360.00 USD" in costs
+    assert "project total 40.00 USD" in costs
+    assert "line item total" in costs
+    assert "375.00" in costs
+    assert "15.00" in costs
+    assert "batch api, storage" in costs
+    assert "difference = line item total - project total" in costs
     assert "combined" in costs
     assert "400.00" in costs
     assert "Atlas research" in costs

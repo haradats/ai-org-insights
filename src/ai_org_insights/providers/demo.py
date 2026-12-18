@@ -86,6 +86,11 @@ class DemoOpenAI(_DemoBase):
     def list_costs(self, start: datetime, end: datetime) -> list[CostRecord]:
         return _in_range(self.world.costs, "openai", start, end)
 
+    def list_line_item_costs(self, start: datetime, end: datetime) -> list[CostRecord]:
+        attributed = _in_range(self.world.costs, "openai", start, end)
+        extra = _in_range(self.world.unattributed_costs, "openai", start, end)
+        return attributed + extra
+
     def list_usage(self, start: datetime, end: datetime) -> list[UsageRecord]:
         return _in_range(self.world.usage, "openai", start, end)
 
@@ -159,6 +164,9 @@ class DemoXAI(_DemoBase):
     def list_costs(self, start: datetime, end: datetime) -> list[CostRecord]:
         return _in_range(self.world.costs, "xai", start, end)
 
+    def list_line_item_costs(self, start: datetime, end: datetime) -> list[CostRecord]:
+        return self.list_costs(start, end)
+
     def list_usage(self, start: datetime, end: datetime) -> list[UsageRecord]:
         return _in_range(self.world.usage, "xai", start, end)
 
@@ -221,6 +229,7 @@ class DemoWorld:
         audits: list[AuditEvent],
         invites: list[Invite],
         balance: PrepaidBalance,
+        unattributed_costs: list[CostRecord],
     ) -> None:
         self.costs = costs
         self.usage = usage
@@ -231,6 +240,7 @@ class DemoWorld:
         self.audits = audits
         self.invites = invites
         self.balance = balance
+        self.unattributed_costs = unattributed_costs
 
 
 def build_world(now: datetime) -> DemoWorld:
@@ -537,7 +547,30 @@ def build_world(now: datetime) -> DemoWorld:
         soft_limit_usd=200.0,
         effective_limit_usd=200.0,
     )
-    return DemoWorld(costs, usage, [ada, grace], projects, project_members, keys, audits, invites, balance)
+    # A charge with no project. It is in the line-item total and absent from
+    # the project total, so the December demo shows a 15.00 gap.
+    unattributed = [
+        CostRecord(
+            provider="openai",
+            account_id=OPENAI_ORG,
+            bucket_start=datetime(2026, 12, 5, tzinfo=UTC),
+            amount_usd=15.0,
+            currency="usd",
+            line_item="batch api, storage",
+        )
+    ]
+    return DemoWorld(
+        costs,
+        usage,
+        [ada, grace],
+        projects,
+        project_members,
+        keys,
+        audits,
+        invites,
+        balance,
+        unattributed,
+    )
 
 
 def _cost(

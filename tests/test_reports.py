@@ -42,7 +42,26 @@ def test_december_demo_costs_and_combined_total():
         per_user_supported=False,
     )
     assert openai_report.total_usd == 360
+    assert openai_report.line_item_total_usd == 360
+    assert openai_report.difference_usd == 0
+    openai_checked = summarize_costs(
+        openai_rows,
+        provider="openai",
+        account_id=openai.account_id,
+        month="2026-12",
+        metadata=meta,
+        project_names={},
+        user_labels={},
+        per_user_supported=False,
+        line_item_records=openai.list_line_item_costs(start, end),
+    )
+    assert openai_checked.total_usd == 360
+    assert openai_checked.line_item_total_usd == 375
+    assert openai_checked.difference_usd == 15
+    storage = next(row for row in openai_checked.by_line_item if row.key == "batch api, storage")
+    assert storage.amount_usd == 15
     assert xai_report.total_usd == 40
+    assert xai_report.difference_usd == 0
     assert openai_report.by_user is None
     assert xai_report.by_user is None
     atlas = next(row for row in openai_report.by_project if row.key == "proj-demo-atlas")

@@ -24,10 +24,19 @@ class ProviderCostReport:
     account_id: str
     month: str
     total_usd: float
+    line_item_total_usd: float
     by_project: list[MoneyRow]
     by_line_item: list[MoneyRow]
     by_user: list[MoneyRow] | None
     by_api_key: list[MoneyRow]
+
+    @property
+    def difference_usd(self) -> float:
+        """Line-item total minus the project total.
+
+        Positive when the line-item query includes charges that have no project.
+        """
+        return self.line_item_total_usd - self.total_usd
 
 
 @dataclass
@@ -57,15 +66,22 @@ def summarize_costs(
     user_labels: dict[str, str],
     top_n: int = 10,
     per_user_supported: bool = True,
+    line_item_records: list[CostRecord] | None = None,
 ) -> ProviderCostReport:
     scoped = [record for record in records if record.provider == provider]
     total = sum(record.amount_usd for record in scoped)
+    # Line items come from their own query when the caller has one. Slicing
+    # the project rows hides charges that were never given a project.
+    line_source = line_item_records if line_item_records is not None else records
+    line_scoped = [record for record in line_source if record.provider == provider]
+    line_total = sum(record.amount_usd for record in line_scoped)
     users_present = any(record.user_id for record in scoped)
     return ProviderCostReport(
         provider=provider,
         account_id=account_id,
         month=month,
         total_usd=total,
+        line_item_total_usd=line_total,
         by_project=_group(
             scoped,
             total,
@@ -75,8 +91,8 @@ def summarize_costs(
             top_n=top_n,
         ),
         by_line_item=_group(
-            scoped,
-            total,
+            line_scoped,
+            line_total,
             key_fn=lambda record: record.line_item or "(none)",
             label_fn=lambda key: key,
             owner_fn=lambda key: "",

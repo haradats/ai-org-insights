@@ -87,6 +87,58 @@ def test_group_by_falls_back_when_api_key_id_is_rejected():
     assert any("api_id" in note for note in provider.notices)
 
 
+def test_line_item_costs_group_by_description_only():
+    def handler(call):
+        assert call["json"]["analyticsRequest"]["groupBy"] == ["description"]
+        return {
+            "timeSeries": [
+                {
+                    "group": ["batch storage"],
+                    "dataPoints": [{"timestamp": "2026-10-01T00:00:00Z", "values": [4.5]}],
+                }
+            ],
+            "limitReached": False,
+        }
+
+    provider = XAIProvider(
+        team_id="team-demo0001",
+        api_key="xai-demo-mgmt",
+        base_url="https://xai.test",
+        http=FakeHttp(handler),
+    )
+    records = provider.list_line_item_costs(START, END)
+    assert records[0].amount_usd == 4.5
+    assert records[0].line_item == "batch storage"
+    assert records[0].api_key_id is None
+
+
+def test_line_item_costs_fall_back_to_key_grouping():
+    def handler(call):
+        grouped = call["json"]["analyticsRequest"]["groupBy"]
+        if grouped == ["description"]:
+            return ProviderHttpError("HTTP 400 groupBy description", status_code=400)
+        assert grouped == ["description", "api_key_id"]
+        return {
+            "timeSeries": [
+                {
+                    "group": ["Chat grok-4", "key-demo-xai-scoped"],
+                    "dataPoints": [{"timestamp": "2026-10-01T00:00:00Z", "values": [2]}],
+                }
+            ],
+            "limitReached": False,
+        }
+
+    provider = XAIProvider(
+        team_id="team-demo0001",
+        api_key="xai-demo-mgmt",
+        base_url="https://xai.test",
+        http=FakeHttp(handler),
+    )
+    records = provider.list_line_item_costs(START, END)
+    assert records[0].api_key_id == "key-demo-xai-scoped"
+    assert any("description" in note for note in provider.notices)
+
+
 def test_token_usage_splits_unit_types():
     def handler(call):
         name = call["json"]["analyticsRequest"]["values"][0]["name"]

@@ -76,7 +76,7 @@ AOI_NOW=2026-12-11T12:00:00+00:00 aoi --demo costs --month 2026-12
 ```
 
 ```text
-openai org-demo0001  2026-12  total 360.00 USD
+openai org-demo0001  2026-12  project total 360.00 USD
 
 By project
 project             owner            amount_usd  share
@@ -85,14 +85,22 @@ Atlas research      ada@example.com  310.00      86.1%
 Beacon experiments  ada@example.com  50.00       13.9%
 
 By line item
-line_item     amount_usd  share
-------------  ----------  -----
-gpt-4.1       310.00      86.1%
-gpt-4.1-mini  50.00       13.9%
+line_item           amount_usd  share
+------------------  ----------  -----
+gpt-4.1             310.00      82.7%
+gpt-4.1-mini        50.00       13.3%
+batch api, storage  15.00       4.0%
+
+Check
+                 amount_usd
+---------------  ----------
+project total    360.00
+line item total  375.00
+difference       15.00
 
 By user: no per-user amounts in this response. Use `aoi usage` for activity.
 
-xai team-demo0001  2026-12  total 40.00 USD
+xai team-demo0001  2026-12  project total 40.00 USD
 
 By project
 project             owner            amount_usd  share
@@ -104,6 +112,13 @@ line_item    amount_usd  share
 -----------  ----------  ------
 Chat grok-4  40.00       100.0%
 
+Check
+                 amount_usd
+---------------  ----------
+project total    40.00
+line item total  40.00
+difference       0.00
+
 By user: no per-user amounts in this response. Use `aoi usage` for activity.
 
 By API key
@@ -113,12 +128,15 @@ key-demo-xai-scoped  30.00       75.0%
 key-demo-xai-wild    10.00       25.0%
 
 Combined 2026-12
-provider  amount_usd
---------  ----------
-openai    360.00
-xai       40.00
-combined  400.00
+provider  project_usd  line_item_usd  difference
+--------  -----------  -------------  ----------
+openai    360.00       375.00         15.00
+xai       40.00        40.00          0.00
+combined  400.00       415.00         15.00
+difference = line item total - project total
 ```
+
+The project total is spend grouped by project. The line item total is a separate query grouped only by line item, so a charge with no project stays visible. `difference` is the line item total minus the project total. In the demo, that 15.00 is `batch api, storage`. `aoi trend` and `aoi watch` keep using the project total.
 
 Monthly trend for the same clock:
 
@@ -137,7 +155,7 @@ December is month-to-date through 10 December, so it is lower than a finished mo
 | Command | What it does |
 | --- | --- |
 | `aoi doctor` | Resolved config, masked keys, capabilities, known gaps |
-| `aoi costs [--month YYYY-MM]` | Breakdown by project, line item, and user when present, plus a combined total |
+| `aoi costs [--month YYYY-MM]` | Project total, line-item total, and the gap between them |
 | `aoi trend [--months 6]` | Monthly totals per provider and combined, with period-over-period change |
 | `aoi usage [--month YYYY-MM]` | OpenAI activity by user; xAI activity by model |
 | `aoi keys` | Key inventory: unused, expired, disabled, wildcard or org-wide |
@@ -205,7 +223,7 @@ If `AOI_WEBHOOK_URL` or `--webhook-url` is set, an alert posts JSON `{"source":"
 | Prepaid balance | Not on this API | `GET /v1/billing/teams/{team_id}/prepaid/balance` |
 | Spend limit | Not on this API | Postpaid soft limit, USD cents |
 
-Amounts are summed as USD floats for reporting. They are not a billing-grade reconciliation.
+Amounts are summed as USD floats for reporting. `aoi costs` compares the project-grouped total with a separate line-item total; a positive difference is spend that grouping left out. Neither figure is an invoice match.
 
 The OpenAI rows were checked against the current Administration reference. `platform.openai.com/docs/api-reference` now opens the API overview; the endpoint schemas are at [developers.openai.com](https://developers.openai.com/api/reference/resources/admin/). Authentication is `Authorization: Bearer` with an admin key. `OpenAI-Organization` selects the organization when a credential can see more than one. These routes publish no separate quota; HTTP 429 uses the platform rate-limit headers, and the client retries those.
 
