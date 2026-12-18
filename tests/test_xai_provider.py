@@ -27,7 +27,7 @@ def test_usage_request_shape_and_cost_parsing():
             }
             assert body["timeUnit"] == "TIME_UNIT_DAY"
             assert body["values"] == [{"name": "usd", "aggregation": "AGGREGATION_SUM"}]
-            assert body["groupBy"] == ["description", "api_id"]
+            assert body["groupBy"] == ["description", "api_key_id"]
             assert body["filters"] == []
             assert call["headers"]["Authorization"] == "Bearer xai-demo-mgmt"
             return {
@@ -60,12 +60,12 @@ def test_usage_request_shape_and_cost_parsing():
     assert records[0].user_id is None
 
 
-def test_group_by_falls_back_when_api_id_is_rejected():
+def test_group_by_falls_back_when_api_key_id_is_rejected():
     def handler(call):
         grouped = call["json"]["analyticsRequest"]["groupBy"]
-        if "api_id" in grouped:
-            return ProviderHttpError("HTTP 400 unknown field api_id", status_code=400)
-        assert "api_key_id" in grouped
+        if "api_key_id" in grouped:
+            return ProviderHttpError("HTTP 400 unknown field api_key_id", status_code=400)
+        assert "api_id" in grouped
         return {
             "timeSeries": [
                 {
@@ -84,7 +84,7 @@ def test_group_by_falls_back_when_api_id_is_rejected():
     )
     records = provider.list_costs(START, END)
     assert records[0].api_key_id == "key-demo-xai-scoped"
-    assert any("api_key_id" in note for note in provider.notices)
+    assert any("api_id" in note for note in provider.notices)
 
 
 def test_token_usage_splits_unit_types():
@@ -217,6 +217,7 @@ def test_keys_audit_balance_and_directory_gaps():
         limit=10,
     )
     assert events[0].actor == "ada@example.com"
+    assert events[0].action == "API key 'wildcard' was created"
     balance = provider.prepaid_balance()
     assert balance.remaining_usd == 42.5
     assert balance.changes[0].amount_usd == 10
@@ -229,3 +230,36 @@ def test_keys_audit_balance_and_directory_gaps():
         except UnsupportedCapability:
             continue
         raise AssertionError("expected unsupported directory call")
+
+
+def test_audit_action_uses_other_fields_when_description_is_blank():
+    def handler(call):
+        return {
+            "events": [
+                {
+                    "eventTime": "2026-12-12T00:57:34.199700Z",
+                    "eventId": "audit-typed",
+                    "description": "",
+                    "eventType": "api_key.updated",
+                    "user": {"email": "ada@example.com"},
+                },
+                {
+                    "eventTime": "2026-12-12T00:41:33.688421Z",
+                    "eventId": "audit-nested",
+                    "user": {"email": "ada@example.com"},
+                    "payload": {"resource": "management-key", "change": "billing read"},
+                },
+            ]
+        }
+
+    provider = XAIProvider(
+        team_id="team-demo0001",
+        api_key="xai-demo-mgmt",
+        base_url="https://xai.test",
+        http=FakeHttp(handler),
+    )
+    events = provider.list_audit_events(limit=10)
+    by_id = {event.id: event for event in events}
+    assert by_id["audit-typed"].action == "api_key.updated"
+    assert "resource=management-key" in (by_id["audit-nested"].action or "")
+    assert "change=billing read" in (by_id["audit-nested"].action or "")

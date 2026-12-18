@@ -195,7 +195,7 @@ If `AOI_WEBHOOK_URL` or `--webhook-url` is set, an alert posts JSON `{"source":"
 | Cost by project | Yes (`project_id`) | No. The team is the only project |
 | Cost by user | `group_by=user_id` is documented. Combining it with `project_id` can still return HTTP 400, and this client retries without it | No user dimension |
 | Cost by line item / model | `line_item` (a `model` field may also be present) | `description` (product plus model) |
-| Cost by API key | `group_by=api_key_id`, dropped on HTTP 400 | `api_id`, with a fallback to `api_key_id` if the server rejects `api_id` |
+| Cost by API key | `group_by=api_key_id`, dropped on HTTP 400 | `api_key_id`, with a fallback to `api_id` if the server rejects `api_key_id` |
 | Usage | Completions: uncached input, cached input, output, requests, by user, project, key, model. `input_tokens` in the API includes cached tokens | `units` by `unit_type` and `description`; `transactions` for requests |
 | Members, projects, invites | Users, projects (including archived), project users, and project service accounts. Invites use `created_at`. An admin key cannot create an `owner` invite | No |
 | API keys | Project keys and org admin keys. `last_used_at`, `expires_at`, and `status` (`active` or `inactive`) | List, ACLs, expiry, qps/qpm/tpm, disabled. No last-used timestamp |
@@ -217,7 +217,7 @@ Checked against the Management API guide and the REST reference (billing, accoun
 - Billing routes live under `/v1/billing/...`. Key routes live under `/auth/...`. Audit routes live under `/audit/...`. Those last two are not under `/v1`.
 - Usage is `POST /v1/billing/teams/{team_id}/usage` with `analyticsRequest.timeRange` (`YYYY-MM-DD HH:MM:SS`, timezone `Etc/GMT`, end exclusive), `timeUnit: TIME_UNIT_DAY`, and `values[].aggregation: AGGREGATION_SUM`.
 - Value names used here: `usd` (cost), `units` (tokens or other units), `transactions` (requests). `items` is documented and not queried in v0.1.
-- The billing reference lists group-by fields `unit_type`, `description`, `api_id`, and `product`. The usage-explorer page calls the key field `api_key_id`. This client sends `api_id` and, on HTTP 400, retries with `api_key_id`.
+- The billing reference lists group-by fields `unit_type`, `description`, `api_id`, and `product`. The usage-explorer page, and a live team, use `api_key_id`. This client sends `api_key_id` and, on HTTP 400, retries with `api_id`.
 - `Prompt text tokens` are uncached input. Cached input is `Cached prompt text tokens`. Completion and reasoning tokens are kept separate. Token totals are **not** added to OpenAI token totals; the combined report is dollars.
 - `limitReached: true` means the response was truncated. The CLI keeps the rows and prints a note.
 - Prepaid `total.val` is a string of USD cents. Published examples show a purchase and the remaining balance as **negative** cents (`"-1000"` is a $10 credit). This tool reports that as a positive remaining balance. Postpaid spending limits use **positive** cents (`"20000"` is $200).

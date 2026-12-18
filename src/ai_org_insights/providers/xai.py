@@ -11,10 +11,10 @@ Verified against the Management API reference (November 2026):
 - GET /auth/teams/{teamId}/api-keys
 - GET /audit/teams/{teamId}/events
 
-The usage reference lists group-by fields ``unit_type``, ``description``,
-``api_id``, and ``product``. The usage-explorer prose calls the key field
-``api_key_id``. This client sends ``api_id`` and, on HTTP 400, retries with
-``api_key_id``.
+The billing reference lists ``api_id`` as a group-by field. A live team
+rejected that name and accepted ``api_key_id``, which is also the name in
+the usage-explorer prose. This client sends ``api_key_id`` and, on HTTP 400,
+retries with ``api_id``.
 """
 
 from __future__ import annotations
@@ -88,8 +88,8 @@ class XAIProvider:
             start,
             end,
             value_name="usd",
-            group_by=["description", "api_id"],
-            fallback_group_by=["description", "api_key_id"],
+            group_by=["description", "api_key_id"],
+            fallback_group_by=["description", "api_id"],
         )
         records: list[CostRecord] = []
         for group, point_time, value in series:
@@ -116,8 +116,8 @@ class XAIProvider:
             start,
             end,
             value_name="units",
-            group_by=["unit_type", "description", "api_id"],
-            fallback_group_by=["unit_type", "description", "api_key_id"],
+            group_by=["unit_type", "description", "api_key_id"],
+            fallback_group_by=["unit_type", "description", "api_id"],
         )
         merged: dict[tuple[str, str | None, str | None, str | None], UsageRecord] = {}
         for group, point_time, value in unit_series:
@@ -154,8 +154,8 @@ class XAIProvider:
             start,
             end,
             value_name="transactions",
-            group_by=["description", "api_id"],
-            fallback_group_by=["description", "api_key_id"],
+            group_by=["description", "api_key_id"],
+            fallback_group_by=["description", "api_id"],
         )
         for group, point_time, value in request_series:
             if value == 0:
@@ -426,8 +426,8 @@ class XAIProvider:
             id=str(pick(item, "eventId", "event_id", "id")),
             occurred_at=parse_datetime(pick(item, "eventTime", "event_time")),
             actor=None if actor is None else str(actor),
-            action=pick(item, "description"),
-            description=pick(item, "description"),
+            action=_event_label(item),
+            description=_event_label(item),
         )
 
     def _get(self, path: str, params: list[tuple[str, str]] | None = None) -> dict[str, Any]:
@@ -470,6 +470,96 @@ def _cents_field(limits: dict[str, Any], *keys: str) -> float | None:
     if raw is None:
         return None
     return positive_cents_to_usd(str(raw))
+
+
+_EVENT_TEXT_KEYS = (
+    "description",
+    "eventDescription",
+    "event_description",
+    "message",
+    "summary",
+    "action",
+    "type",
+    "eventType",
+    "event_type",
+    "name",
+    "title",
+    "operation",
+    "method",
+    "rpcName",
+    "rpc_name",
+)
+_EVENT_SKIP_KEYS = {
+    "eventTime",
+    "event_time",
+    "eventId",
+    "event_id",
+    "id",
+    "user",
+    "teamId",
+    "team_id",
+    "timestamp",
+    "createTime",
+    "create_time",
+}
+
+
+def _event_label(item: dict[str, Any]) -> str | None:
+    """Text for the audit action column.
+
+    The published example uses ``description``. Live team events included the
+    actor email but left that field empty, so other string fields and one
+    level of nested objects are used when ``description`` is blank.
+    """
+    text = _first_event_text(item)
+    if text:
+        return text
+    parts: list[str] = []
+    for key, value in item.items():
+        if key in _EVENT_SKIP_KEYS or key in _EVENT_TEXT_KEYS:
+            continue
+        rendered = _render_event_value(value)
+        if rendered:
+            parts.append(f"{key}: {rendered}")
+        if len(parts) == 3:
+            break
+    if not parts:
+        return None
+    return "; ".join(parts)
+
+
+def _first_event_text(item: dict[str, Any]) -> str | None:
+    for key in _EVENT_TEXT_KEYS:
+        rendered = _render_event_value(item.get(key))
+        if rendered:
+            return rendered
+    for key in ("payload", "details", "data", "metadata", "event"):
+        nested = item.get(key)
+        if isinstance(nested, dict):
+            found = _first_event_text(nested)
+            if found:
+                return found
+    return None
+
+
+def _render_event_value(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, dict):
+        bits = []
+        for key, inner in value.items():
+            rendered = _render_event_value(inner)
+            if rendered and key not in {"userId", "user_id", "email"}:
+                bits.append(f"{key}={rendered}")
+            if len(bits) == 3:
+                break
+        return ", ".join(bits) or None
+    return None
 
 
 def _num_str(value: Any) -> str | None:
