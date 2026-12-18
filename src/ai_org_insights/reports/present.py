@@ -16,7 +16,7 @@ def costs_text(report: CombinedCostReport) -> str:
     for provider in report.providers:
         blocks.append(
             f"{provider.provider} {provider.account_id}  {provider.month}  "
-            f"total {fmt_usd(provider.total_usd)} USD"
+            f"project total {fmt_usd(provider.total_usd)} USD"
         )
         blocks.append("")
         blocks.append("By project")
@@ -24,6 +24,8 @@ def costs_text(report: CombinedCostReport) -> str:
         blocks.append("")
         blocks.append("By line item")
         blocks.append(_money_table(["line_item", "amount_usd", "share"], provider.by_line_item, owners=False))
+        blocks.append("")
+        blocks.append(_reconciliation_table(provider.total_usd, provider.line_item_total_usd))
         blocks.append("")
         if provider.by_user is None:
             blocks.append("By user: no per-user amounts in this response. Use `aoi usage` for activity.")
@@ -36,11 +38,37 @@ def costs_text(report: CombinedCostReport) -> str:
             blocks.append("By API key")
             blocks.append(_money_table(["api_key", "amount_usd", "share"], keyed, owners=False))
         blocks.append("")
+    line_total = sum(item.line_item_total_usd for item in report.providers)
     blocks.append(f"Combined {report.month}")
-    rows = [[item.provider, fmt_usd(item.total_usd)] for item in report.providers]
-    rows.append(["combined", fmt_usd(report.total_usd)])
-    blocks.append(table(["provider", "amount_usd"], rows))
+    rows = [
+        [
+            item.provider,
+            fmt_usd(item.total_usd),
+            fmt_usd(item.line_item_total_usd),
+            fmt_usd(item.difference_usd),
+        ]
+        for item in report.providers
+    ]
+    rows.append(
+        [
+            "combined",
+            fmt_usd(report.total_usd),
+            fmt_usd(line_total),
+            fmt_usd(line_total - report.total_usd),
+        ]
+    )
+    blocks.append(table(["provider", "project_usd", "line_item_usd", "difference"], rows))
+    blocks.append("difference = line item total - project total")
     return "\n".join(blocks).rstrip() + "\n"
+
+
+def _reconciliation_table(project_total: float, line_item_total: float) -> str:
+    rows = [
+        ["project total", fmt_usd(project_total)],
+        ["line item total", fmt_usd(line_item_total)],
+        ["difference", fmt_usd(line_item_total - project_total)],
+    ]
+    return "Check\n" + table(["", "amount_usd"], rows)
 
 
 def costs_json(report: CombinedCostReport) -> str:
@@ -49,11 +77,18 @@ def costs_json(report: CombinedCostReport) -> str:
             {
                 "month": report.month,
                 "total_usd": round(report.total_usd, 6),
+                "line_item_total_usd": round(sum(item.line_item_total_usd for item in report.providers), 6),
+                "difference_usd": round(
+                    sum(item.line_item_total_usd for item in report.providers) - report.total_usd,
+                    6,
+                ),
                 "providers": [
                     {
                         "provider": item.provider,
                         "account_id": item.account_id,
                         "total_usd": round(item.total_usd, 6),
+                        "line_item_total_usd": round(item.line_item_total_usd, 6),
+                        "difference_usd": round(item.difference_usd, 6),
                         "by_project": [_money_dict(row) for row in item.by_project],
                         "by_line_item": [_money_dict(row) for row in item.by_line_item],
                         "by_user": None
@@ -95,8 +130,23 @@ def costs_csv(report: CombinedCostReport) -> str:
                         f"{row.percent:.4f}",
                     ]
                 )
-        rows.append([item.provider, "total", "", "", "", f"{item.total_usd:.6f}", "100"])
-    rows.append(["combined", "total", "", "", "", f"{report.total_usd:.6f}", "100"])
+        rows.append([item.provider, "total", "project_total", "", "", f"{item.total_usd:.6f}", "100"])
+        rows.append(
+            [
+                item.provider,
+                "total",
+                "line_item_total",
+                "",
+                "",
+                f"{item.line_item_total_usd:.6f}",
+                "100",
+            ]
+        )
+        rows.append([item.provider, "total", "difference", "", "", f"{item.difference_usd:.6f}", ""])
+    line_total = sum(item.line_item_total_usd for item in report.providers)
+    rows.append(["combined", "total", "project_total", "", "", f"{report.total_usd:.6f}", "100"])
+    rows.append(["combined", "total", "line_item_total", "", "", f"{line_total:.6f}", "100"])
+    rows.append(["combined", "total", "difference", "", "", f"{line_total - report.total_usd:.6f}", ""])
     return csv_text(headers, rows)
 
 

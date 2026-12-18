@@ -14,10 +14,12 @@ Checked against the Administration reference at developers.openai.com
 - GET /v1/organization/audit_logs
 - GET/POST /v1/organization/invites
 
-Costs group by project_id, line_item, user_id, and api_key_id. Combining
-user_id with project_id can still return HTTP 400, so the client drops
-api_key_id and then user_id and retries. Completions ``input_tokens`` include
-cached and cache-write tokens; this client stores the uncached portion.
+Costs for the project breakdown group by project_id, line_item, user_id,
+and api_key_id. Combining user_id with project_id can still return HTTP 400,
+so the client drops api_key_id and then user_id and retries. A second query
+groups by line_item only, so charges with no project stay in that total.
+Completions ``input_tokens`` include cached and cache-write tokens; this
+client stores the uncached portion.
 """
 
 from __future__ import annotations
@@ -102,32 +104,13 @@ class OpenAIProvider:
                 )
         if pages is None:
             return []
-        records: list[CostRecord] = []
-        for bucket in pages:
-            bucket_start = parse_datetime(bucket.get("start_time"))
-            if bucket_start is None:
-                continue
-            for result in bucket.get("results") or []:
-                if not isinstance(result, dict):
-                    continue
-                amount = result.get("amount") if isinstance(result.get("amount"), dict) else {}
-                value = float_or_zero(amount.get("value"))
-                if value == 0:
-                    continue
-                records.append(
-                    CostRecord(
-                        provider=self.name,
-                        account_id=self.account_id,
-                        bucket_start=bucket_start,
-                        amount_usd=value,
-                        currency=str(amount.get("currency") or "usd"),
-                        project_id=_opt(result.get("project_id")),
-                        user_id=_opt(result.get("user_id")),
-                        line_item=_opt(result.get("line_item")),
-                        api_key_id=_opt(result.get("api_key_id")),
-                    )
-                )
-        return records
+        return self._cost_records(pages)
+
+    def list_line_item_costs(self, start: datetime, end: datetime) -> list[CostRecord]:
+        # Grouping by line_item alone keeps charges that have no project_id.
+        # Those rows disappear from a project_id grouping, so the two totals
+        # are fetched separately and compared.
+        return self._cost_records(self._cost_pages(start, end, ["line_item"]))
 
     def list_usage(self, start: datetime, end: datetime) -> list[UsageRecord]:
         buckets = self._usage_pages(start, end)
@@ -321,6 +304,34 @@ class OpenAIProvider:
             "prepaid_balance",
             "the organization admin API exposes usage costs, not a prepaid credit balance",
         )
+
+    def _cost_records(self, pages: list[dict[str, Any]]) -> list[CostRecord]:
+        records: list[CostRecord] = []
+        for bucket in pages:
+            bucket_start = parse_datetime(bucket.get("start_time"))
+            if bucket_start is None:
+                continue
+            for result in bucket.get("results") or []:
+                if not isinstance(result, dict):
+                    continue
+                amount = result.get("amount") if isinstance(result.get("amount"), dict) else {}
+                value = float_or_zero(amount.get("value"))
+                if value == 0:
+                    continue
+                records.append(
+                    CostRecord(
+                        provider=self.name,
+                        account_id=self.account_id,
+                        bucket_start=bucket_start,
+                        amount_usd=value,
+                        currency=str(amount.get("currency") or "usd"),
+                        project_id=_opt(result.get("project_id")),
+                        user_id=_opt(result.get("user_id")),
+                        line_item=_opt(result.get("line_item")),
+                        api_key_id=_opt(result.get("api_key_id")),
+                    )
+                )
+        return records
 
     def _cost_pages(
         self,
