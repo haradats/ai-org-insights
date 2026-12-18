@@ -233,7 +233,10 @@ class XAIProvider:
         for _ in range(50):
             if len(events) >= limit:
                 break
-            params = [("pageSize", str(min(100, limit)))]
+            params = [
+                ("pageSize", str(min(100, limit))),
+                ("orderBy", "TIME_DESCENDING"),
+            ]
             if since:
                 params.append(("eventTimeFrom", format_iso(since) or ""))
             if until:
@@ -507,9 +510,10 @@ _EVENT_SKIP_KEYS = {
 def _event_label(item: dict[str, Any]) -> str | None:
     """Text for the audit action column.
 
-    The published example uses ``description``. Live team events included the
-    actor email but left that field empty, so other string fields and one
-    level of nested objects are used when ``description`` is blank.
+    The published example uses ``description``. Live team events left that
+    field empty and set ``operation`` to ``OPERATION_CREATED``. A more specific
+    field is preferred, and ``OPERATION_CREATED`` is used only when nothing
+    else is present.
     """
     text = _first_event_text(item)
     if text:
@@ -529,17 +533,35 @@ def _event_label(item: dict[str, Any]) -> str | None:
 
 
 def _first_event_text(item: dict[str, Any]) -> str | None:
-    for key in _EVENT_TEXT_KEYS:
-        rendered = _render_event_value(item.get(key))
-        if rendered:
-            return rendered
+    specific, generic = _event_texts(item)
+    if specific:
+        return specific
     for key in ("payload", "details", "data", "metadata", "event"):
         nested = item.get(key)
         if isinstance(nested, dict):
             found = _first_event_text(nested)
-            if found:
+            if found and not _is_generic_operation(found):
                 return found
-    return None
+    return generic
+
+
+def _event_texts(item: dict[str, Any]) -> tuple[str | None, str | None]:
+    specific: str | None = None
+    generic: str | None = None
+    for key in _EVENT_TEXT_KEYS:
+        rendered = _render_event_value(item.get(key))
+        if not rendered:
+            continue
+        if _is_generic_operation(rendered):
+            generic = generic or rendered
+            continue
+        specific = rendered
+        break
+    return specific, generic
+
+
+def _is_generic_operation(value: str) -> bool:
+    return value.startswith("OPERATION_")
 
 
 def _render_event_value(value: Any) -> str | None:

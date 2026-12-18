@@ -171,6 +171,7 @@ def test_keys_audit_balance_and_directory_gaps():
         if call["url"].endswith("/events"):
             assert ("eventTimeFrom", "2026-10-01T00:00:00+00:00") in call["params"]
             assert ("eventFilter.query", "ada@example.com") in call["params"]
+            assert ("orderBy", "TIME_DESCENDING") in call["params"]
             return {
                 "events": [
                     {
@@ -263,3 +264,35 @@ def test_audit_action_uses_other_fields_when_description_is_blank():
     assert by_id["audit-typed"].action == "api_key.updated"
     assert "resource=management-key" in (by_id["audit-nested"].action or "")
     assert "change=billing read" in (by_id["audit-nested"].action or "")
+
+
+def test_audit_prefers_specific_text_over_operation_created():
+    def handler(call):
+        assert ("orderBy", "TIME_DESCENDING") in call["params"]
+        return {
+            "events": [
+                {
+                    "eventTime": "2026-12-12T00:57:34Z",
+                    "eventId": "audit-specific",
+                    "operation": "OPERATION_CREATED",
+                    "eventType": "api_key.created",
+                    "user": {"email": "ada@example.com"},
+                },
+                {
+                    "eventTime": "2026-12-11T12:14:32Z",
+                    "eventId": "audit-generic-only",
+                    "operation": "OPERATION_CREATED",
+                    "user": {"email": "ada@example.com"},
+                },
+            ]
+        }
+
+    provider = XAIProvider(
+        team_id="team-demo0001",
+        api_key="xai-demo-mgmt",
+        base_url="https://xai.test",
+        http=FakeHttp(handler),
+    )
+    events = {event.id: event for event in provider.list_audit_events(limit=5)}
+    assert events["audit-specific"].action == "api_key.created"
+    assert events["audit-generic-only"].action == "OPERATION_CREATED"
