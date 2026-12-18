@@ -201,7 +201,7 @@ If `AOI_WEBHOOK_URL` or `--webhook-url` is set, an alert posts JSON `{"source":"
 | API keys | Project keys and org admin keys. `last_used_at`, `expires_at`, and `status` (`active` or `inactive`) | List, ACLs, expiry, qps/qpm/tpm, disabled. No last-used timestamp |
 | Unused keys | `last_used_at` older than `--unused-days` (default 90), ignoring new and disabled keys | Inferred when the key is old and absent from recent usage |
 | Over-broad keys | Organization admin keys | ACL `api-key:model:*`, `api-key:endpoint:*`, or any `:*` |
-| Audit log | `GET /v1/organization/audit_logs` | `GET /audit/teams/{teamId}/events` |
+| Audit log | `GET /v1/organization/audit_logs` | `GET /audit/teams/{teamId}/events`, newest first (`orderBy=TIME_DESCENDING`) |
 | Prepaid balance | Not on this API | `GET /v1/billing/teams/{team_id}/prepaid/balance` |
 | Spend limit | Not on this API | Postpaid soft limit, USD cents |
 
